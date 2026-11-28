@@ -9,6 +9,28 @@ vim.opt.writebackup = false
 vim.opt.undofile = false
 
 vim.opt.fileencodings = { "ucs-bom", "utf-8", "cp936", "gb18030", "latin1" }
+
+local osc52 = require("vim.ui.clipboard.osc52")
+
+local function paste_unnamed()
+    return {
+        vim.fn.getreg('"', 1, true),
+        vim.fn.getregtype('"'),
+    }
+end
+
+vim.g.clipboard = {
+    name = "OSC 52",
+    copy = {
+        ["+"] = osc52.copy("+"),
+        ["*"] = osc52.copy("*"),
+    },
+    paste = {
+        ["+"] = paste_unnamed,
+        ["*"] = paste_unnamed,
+    },
+}
+
 vim.opt.clipboard = "unnamedplus"
 vim.opt.whichwrap = "<,>,h,l,[,]"
 vim.opt.formatoptions = "tcqmMj"
