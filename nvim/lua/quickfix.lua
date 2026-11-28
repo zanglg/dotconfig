@@ -434,13 +434,11 @@ local function preview_entry()
         vim.cmd("normal! zz")
     end)
 
-    -- q closes the preview only while this buffer is displayed in a preview
-    -- window. In another window, preserve this config's normal q behavior.
+    -- Buffer-local mappings also apply if this buffer is shown in another window.
+    -- In that case, do nothing; only q in the actual preview window closes it.
     vim.keymap.set("n", "q", function()
         if vim.wo.previewwindow then
             vim.cmd("pclose")
-        else
-            M.toggle()
         end
     end, {
         buffer = preview_buf,

@@ -27,8 +27,7 @@ map("n", "<leader>/", quickfix.grep_project, "Grep project to quickfix")
 map("n", "<leader>?", quickfix.grep_current_word, "Grep current word to quickfix")
 map("n", "<leader>sg", quickfix.indexed_grep_project, "Indexed grep to quickfix")
 map("n", "<leader>sw", quickfix.indexed_grep_current_word, "Indexed grep current word to quickfix")
--- Intentionally replaces Vim's macro recording key.
-map("n", "q", quickfix.toggle, "Toggle quickfix")
+map("n", "<leader>sq", quickfix.toggle, "Toggle quickfix")
 
 -- Find (Telescope remains available).
 for _, item in ipairs({
