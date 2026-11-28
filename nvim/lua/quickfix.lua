@@ -365,6 +365,90 @@ local function filter_quickfix(keep_matches)
     })
 end
 
+
+local function find_preview_window(tab)
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        if vim.api.nvim_win_is_valid(win) and vim.wo[win].previewwindow then
+            return win
+        end
+    end
+end
+
+local function preview_entry()
+    local tab = vim.api.nvim_get_current_tabpage()
+    local preview_win = find_preview_window(tab)
+
+    -- K is a toggle: close an existing preview before considering the cursor item.
+    if preview_win then
+        vim.cmd("pclose")
+        return
+    end
+
+    local qf = current_quickfix()
+    local row = vim.api.nvim_win_get_cursor(0)[1]
+    local item = qf.items[row]
+    if not item or item.valid ~= 1 then
+        vim.notify("No valid quickfix entry on this line", vim.log.levels.INFO)
+        return
+    end
+
+    local filename
+    if item.bufnr and item.bufnr > 0 and vim.api.nvim_buf_is_valid(item.bufnr) then
+        filename = vim.api.nvim_buf_get_name(item.bufnr)
+    end
+    filename = (filename and filename ~= "") and filename or item.filename
+    if not filename or filename == "" then
+        vim.notify("Quickfix entry has no filename", vim.log.levels.WARN)
+        return
+    end
+
+    -- Resolve relative paths against the cwd captured when this search ran.
+    local is_absolute = filename:match("^/") or filename:match("^%a:[/\\\\]")
+    if not is_absolute then
+        local cwd = qf.context and qf.context.cwd or vim.fn.getcwd()
+        filename = vim.fs.joinpath(cwd, filename)
+    end
+    filename = vim.fs.normalize(filename)
+
+    local ok, err = pcall(vim.cmd, { cmd = "pedit", args = { filename } })
+    if not ok then
+        vim.notify("Could not open preview: " .. tostring(err), vim.log.levels.ERROR)
+        return
+    end
+
+    preview_win = find_preview_window(tab)
+    if not preview_win then
+        vim.notify("Neovim did not create a preview window", vim.log.levels.ERROR)
+        return
+    end
+
+    local preview_buf = vim.api.nvim_win_get_buf(preview_win)
+    local line_count = vim.api.nvim_buf_line_count(preview_buf)
+    local line = math.min(math.max(tonumber(item.lnum) or 1, 1), math.max(line_count, 1))
+    local lines = vim.api.nvim_buf_get_lines(preview_buf, line - 1, line, false)
+    local line_text = lines[1] or ""
+    local col = math.min(math.max((tonumber(item.col) or 1) - 1, 0), #line_text)
+
+    vim.api.nvim_win_set_cursor(preview_win, { line, col })
+    vim.api.nvim_win_call(preview_win, function()
+        vim.cmd("normal! zz")
+    end)
+
+    -- q closes the preview only while this buffer is displayed in a preview
+    -- window. In another window, preserve this config's normal q behavior.
+    vim.keymap.set("n", "q", function()
+        if vim.wo.previewwindow then
+            vim.cmd("pclose")
+        else
+            M.toggle()
+        end
+    end, {
+        buffer = preview_buf,
+        silent = true,
+        desc = "Close preview",
+    })
+end
+
 local function history(delta)
     local current = vim.fn.getqflist({ nr = 0 }).nr
     local last = vim.fn.getqflist({ nr = "$" }).nr
@@ -388,6 +472,7 @@ vim.api.nvim_create_autocmd("FileType", {
             vim.keymap.set("n", key, callback, { buffer = event.buf, silent = true, desc = desc })
         end
         map("q", "<cmd>silent! cclose<cr>", "Close quickfix")
+        map("K", preview_entry, "Toggle quickfix preview")
         map("dd", delete_entry, "Delete quickfix entry")
         map("gd", function()
             filter_quickfix(false)
