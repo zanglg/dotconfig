@@ -1,7 +1,9 @@
 -- Quickfix-first project search. Native /, n and N are left untouched.
--- <leader>/ prompts for a regex; <leader>? greps <cword>; q toggles quickfix.
+-- <leader>/ and <leader>? use rg; <leader>sg and <leader>sw prefer a tgrep index.
+-- Indexed search finds the nearest ancestor .tgrep and falls back to rg if absent.
+-- q toggles quickfix.
 -- In quickfix: dd deletes, gd/gk delete/keep / matches, Ctrl-O/Ctrl-I browse history.
--- rg streams into one history entry, batched every 50ms; dd edits it in place;
+-- Search backends stream into one history entry, batched every 50ms; dd edits it in place;
 -- gd/gk freeze and create a new entry. Filesystem errors are ignored, regex errors aren't.
 local M = {}
 local active_grep
@@ -52,21 +54,21 @@ local function stop_active_grep(flush_pending)
     end
 end
 
-function M.grep(query)
+local function run_search(query, backend)
     if not query or query == "" then
         return
     end
-    if vim.fn.executable("rg") ~= 1 then
-        vim.notify("ripgrep (rg) is not installed", vim.log.levels.ERROR)
+    if vim.fn.executable(backend.executable) ~= 1 then
+        vim.notify(backend.executable .. " is not installed", vim.log.levels.ERROR)
         return
     end
 
     stop_active_grep(true)
     local cwd = vim.fn.getcwd()
     vim.fn.setqflist({}, " ", {
-        title = "rg: " .. query,
+        title = backend.name .. ": " .. query,
         items = {},
-        context = { query = query, cwd = cwd },
+        context = { query = query, cwd = cwd, backend = backend.name },
     })
 
     local ctx = {
@@ -149,20 +151,7 @@ function M.grep(query)
         schedule_flush()
     end
 
-    local ok, job_id = pcall(vim.fn.jobstart, {
-        "rg",
-        "--no-config",
-        "--vimgrep",
-        "--color=never",
-        "--line-buffered",
-        "--smart-case",
-        "--follow",
-        "--no-messages",
-        "--",
-        query,
-        -- Absolute filenames remain valid if :cd/:lcd changes during the job.
-        cwd,
-    }, {
+    local ok, job_id = pcall(vim.fn.jobstart, backend.argv(query, cwd), {
         cwd = cwd,
         stdout_buffered = false,
         stderr_buffered = true,
@@ -195,18 +184,93 @@ function M.grep(query)
                 local stderr = vim.trim(table.concat(ctx.stderr, "\n"))
                 if code == 1 then
                     vim.notify("No matches: " .. query, vim.log.levels.INFO)
-                elseif code ~= 0 and stderr ~= "" then
-                    vim.notify(stderr, vim.log.levels.ERROR)
+                elseif code ~= 0 then
+                    local message = stderr ~= "" and stderr
+                        or string.format("%s exited with code %d", backend.name, code)
+                    vim.notify(message, vim.log.levels.ERROR)
                 end
             end)
         end,
     })
-    if not ok or job_id <= 0 then
+    if not ok or not job_id or job_id <= 0 then
         stop_active_grep(false)
-        vim.notify("Failed to start ripgrep", vim.log.levels.ERROR)
+        vim.notify("Failed to start " .. backend.executable, vim.log.levels.ERROR)
         return
     end
     ctx.job_id = job_id
+end
+
+local rg_backend = {
+    name = "rg",
+    executable = "rg",
+    argv = function(query, cwd)
+        return {
+            "rg",
+            "--no-config",
+            "--vimgrep",
+            "--color=never",
+            "--line-buffered",
+            "--smart-case",
+            "--follow",
+            "--no-messages",
+            "--",
+            query,
+            -- Absolute filenames remain valid if :cd/:lcd changes during the job.
+            cwd,
+        }
+    end,
+}
+
+function M.grep(query)
+    run_search(query, rg_backend)
+end
+
+local function find_tgrep_index(cwd)
+    local dir = vim.fs.normalize(vim.fn.fnamemodify(cwd, ":p"))
+    while true do
+        local candidate = vim.fs.joinpath(dir, ".tgrep")
+        if vim.fn.isdirectory(candidate) == 1 then
+            return candidate
+        end
+
+        local parent = vim.fs.dirname(dir)
+        if parent == dir then
+            return nil
+        end
+        dir = parent
+    end
+end
+
+function M.indexed_grep(query)
+    if not query or query == "" then
+        return
+    end
+
+    local index_path = find_tgrep_index(vim.fn.getcwd())
+    if not index_path then
+        return M.grep(query)
+    end
+
+    run_search(query, {
+        name = "tgrep",
+        executable = "tgrep",
+        argv = function(search_query, cwd)
+            return {
+                "tgrep",
+                "--index-path",
+                index_path,
+                "--smart-case",
+                "--vimgrep",
+                "--color=never",
+                "--line-buffered",
+                "--no-messages",
+                "--",
+                search_query,
+                -- Search from cwd; tgrep resolves this as a scope within the index root.
+                cwd,
+            }
+        end,
+    })
 end
 
 function M.grep_project()
@@ -219,6 +283,18 @@ end
 
 function M.grep_current_word()
     M.grep(vim.fn.expand("<cword>"))
+end
+
+function M.indexed_grep_project()
+    -- Treat Ctrl-C as cancellation rather than an error from the mapping.
+    local ok, query = pcall(vim.fn.input, "Indexed grep: ")
+    if ok then
+        M.indexed_grep(query)
+    end
+end
+
+function M.indexed_grep_current_word()
+    M.indexed_grep(vim.fn.expand("<cword>"))
 end
 
 -- match() obeys ignorecase, but not smartcase. Approximate native / casing;

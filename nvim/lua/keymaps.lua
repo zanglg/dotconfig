@@ -25,6 +25,8 @@ map({ "n", "v" }, "<leader>cf", vim.lsp.buf.format, "Format")
 local quickfix = require("quickfix")
 map("n", "<leader>/", quickfix.grep_project, "Grep project to quickfix")
 map("n", "<leader>?", quickfix.grep_current_word, "Grep current word to quickfix")
+map("n", "<leader>sg", quickfix.indexed_grep_project, "Indexed grep to quickfix")
+map("n", "<leader>sw", quickfix.indexed_grep_current_word, "Indexed grep current word to quickfix")
 -- Intentionally replaces Vim's macro recording key.
 map("n", "q", quickfix.toggle, "Toggle quickfix")
 
@@ -84,5 +86,6 @@ wk.add({
     { "<leader>c", group = "Code" },
     { "<leader>f", group = "Find" },
     { "<leader>g", group = "Git" },
+    { "<leader>s", group = "Search" },
     { "<leader>t", group = "Toggle" },
 })
